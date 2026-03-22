@@ -13,6 +13,14 @@
   ],
   "author": "Manu S Ajith <neo@codingarena.in>",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manusajith/pi-jj-shared.git"
+  },
+  "homepage": "https://github.com/manusajith/pi-jj-shared#readme",
+  "bugs": {
+    "url": "https://github.com/manusajith/pi-jj-shared/issues"
+  },
   "engines": {
     "node": ">=20"
   },
