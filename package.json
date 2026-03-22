@@ -1,7 +1,7 @@
 {
   "name": "pi-jj-shared",
   "version": "0.1.0",
-  "description": "Shared config, paths, and doctor utilities for the pi jj suite",
+  "description": "Shared registry, storage, config, and doctor utilities for the pi jj suite",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -15,6 +15,9 @@
   "license": "MIT",
   "engines": {
     "node": ">=20"
+  },
+  "exports": {
+    ".": "./extensions/jj-shared/lib/index.ts"
   },
   "files": [
     "extensions",

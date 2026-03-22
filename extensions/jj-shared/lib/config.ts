@@ -1,35 +1,48 @@
-import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { readJsonIfExists } from "./json.js";
+import { SUITE_SCHEMA_VERSION } from "./types.js";
 import { getSuitePaths } from "./paths.js";
 
 export interface SuiteConfig {
+  schemaVersion: number;
   defaultBase: string;
-  workspaceRoot?: string;
   dashboardEnabled: boolean;
+  workspaceRoot: string;
+  preferSideBySide: boolean;
+  minSideBySideWidth: number;
 }
 
 const DEFAULT_CONFIG: SuiteConfig = {
+  schemaVersion: SUITE_SCHEMA_VERSION,
   defaultBase: "main",
   dashboardEnabled: true,
+  workspaceRoot: path.join(os.homedir(), "workspaces"),
+  preferSideBySide: true,
+  minSideBySideWidth: 140,
 };
 
-function readJsonIfExists(filePath: string | null): Partial<SuiteConfig> {
-  if (!filePath || !fs.existsSync(filePath)) return {};
-
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<SuiteConfig>;
-  } catch {
-    return {};
-  }
+function expandHome(input: string): string {
+  if (input === "~") return os.homedir();
+  if (input.startsWith("~/")) return path.join(os.homedir(), input.slice(2));
+  return input;
 }
 
-export function loadSuiteConfig(cwd: string): SuiteConfig {
+export async function loadSuiteConfig(cwd: string): Promise<SuiteConfig> {
   const paths = getSuitePaths(cwd);
-  const globalConfig = readJsonIfExists(paths.configPath);
-  const projectConfig = readJsonIfExists(paths.projectConfigPath);
+  const globalConfig = await readJsonIfExists<Partial<SuiteConfig>>(paths.configPath, {});
+  const projectConfig = paths.projectConfigPath
+    ? await readJsonIfExists<Partial<SuiteConfig>>(paths.projectConfigPath, {})
+    : {};
 
-  return {
+  const merged = {
     ...DEFAULT_CONFIG,
     ...globalConfig,
     ...projectConfig,
+  };
+
+  return {
+    ...merged,
+    workspaceRoot: expandHome(merged.workspaceRoot),
   };
 }
