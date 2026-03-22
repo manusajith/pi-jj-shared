@@ -667,6 +667,12 @@ function nowRecord<T extends { type: string }>(record: Omit<T, keyof { id: strin
 }
 
 export async function addRepo(cwd: string, input: RepoInput, actor: SuiteActor): Promise<RepoRecord> {
+  const { state } = await loadRegistryState(cwd);
+  const existing = Object.values(state.repos).find((repo) => !repo.archived && repo.canonicalPath === input.canonicalPath);
+  if (existing) {
+    throw new Error(`Repo already registered: ${existing.name}`);
+  }
+
   const record = nowRecord<RepoRecord>({ type: "repo", ...input, id: createId("repo") });
   await appendEventAndMaterialize(cwd, { actor, type: "repo.added", payload: { record } });
   return record;
@@ -681,6 +687,25 @@ export async function archiveRepo(cwd: string, repoId: string, actor: SuiteActor
 }
 
 export async function registerWorkspace(cwd: string, input: WorkspaceInput, actor: SuiteActor): Promise<WorkspaceRecord> {
+  const { state } = await loadRegistryState(cwd);
+  if (!state.repos[input.repoId]) {
+    throw new Error(`Unknown repo: ${input.repoId}`);
+  }
+
+  const duplicatePath = Object.values(state.workspaces).find(
+    (workspace) => !workspace.archived && workspace.canonicalPath === input.canonicalPath,
+  );
+  if (duplicatePath) {
+    throw new Error(`Workspace already registered: ${duplicatePath.name}`);
+  }
+
+  const duplicateName = Object.values(state.workspaces).find(
+    (workspace) => !workspace.archived && workspace.repoId === input.repoId && workspace.name === input.name,
+  );
+  if (duplicateName) {
+    throw new Error(`Workspace name already exists in repo: ${input.name}`);
+  }
+
   const record = nowRecord<WorkspaceRecord>({ type: "workspace", health: "unknown", ...input, id: createId("ws") });
   await appendEventAndMaterialize(cwd, { actor, type: "workspace.registered", payload: { record } });
   return record;
@@ -703,6 +728,15 @@ export async function archiveWorkspace(cwd: string, workspaceId: string, actor: 
 }
 
 export async function createWorkItem(cwd: string, input: WorkItemInput, actor: SuiteActor): Promise<WorkItemRecord> {
+  const { state } = await loadRegistryState(cwd);
+  const repo = state.repos[input.repoId];
+  const workspace = state.workspaces[input.workspaceId];
+  if (!repo) throw new Error(`Unknown repo: ${input.repoId}`);
+  if (!workspace) throw new Error(`Unknown workspace: ${input.workspaceId}`);
+  if (workspace.repoId !== input.repoId) {
+    throw new Error(`Workspace ${input.workspaceId} does not belong to repo ${input.repoId}`);
+  }
+
   const record = nowRecord<WorkItemRecord>({
     type: "work-item",
     status: input.status ?? "new",
@@ -741,6 +775,11 @@ export async function archiveWorkItem(cwd: string, workItemId: string, actor: Su
 }
 
 export async function startAgentRun(cwd: string, input: AgentRunInput, actor: SuiteActor): Promise<AgentRunRecord> {
+  const { state } = await loadRegistryState(cwd);
+  if (!state.workItems[input.workItemId]) {
+    throw new Error(`Unknown work item: ${input.workItemId}`);
+  }
+
   const record = nowRecord<AgentRunRecord>({
     type: "agent-run",
     status: "starting",
@@ -799,8 +838,15 @@ export async function detachAgentRun(cwd: string, runId: string, workItemId: str
 }
 
 export async function upsertReviewSummary(cwd: string, input: ReviewSummaryInput, actor: SuiteActor): Promise<ReviewLinkRecord> {
-  const existing = (await loadRegistryState(cwd)).state.reviewLinks;
-  const current = Object.values(existing).find((record) => record.workItemId === input.workItemId);
+  const { state } = await loadRegistryState(cwd);
+  if (!state.workItems[input.workItemId]) {
+    throw new Error(`Unknown work item: ${input.workItemId}`);
+  }
+  if (!state.workspaces[input.workspaceId]) {
+    throw new Error(`Unknown workspace: ${input.workspaceId}`);
+  }
+
+  const current = Object.values(state.reviewLinks).find((record) => record.workItemId === input.workItemId);
   const record: ReviewLinkRecord = current
     ? {
         ...current,

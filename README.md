@@ -41,6 +41,12 @@ Ask the main agent to run the `jj_suite_doctor` tool and summarize missing prere
 ### `/jj-suite-summary`
 Ask the main agent to inspect the current shared registry and summarize attention-worthy items.
 
+### `/jj-suite-repo-add [name]`
+Register the current `jj` repo in the shared registry.
+
+### `/jj-suite-repos`
+List registered repos from the shared registry.
+
 ### `/jj-suite-rebuild`
 Rebuild all snapshots from the append-only event log.
 

@@ -1,10 +1,13 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Text } from "@mariozechner/pi-tui";
 import { Type } from "@sinclair/typebox";
 import { loadSuiteConfig } from "./lib/config.js";
 import { buildDoctorReport, renderDoctorReport, type DoctorReport } from "./lib/doctor.js";
 import { ensureSuiteDirs, getSuitePaths } from "./lib/paths.js";
-import { getRecentActivity, initializeRegistry, listAttentionItems, rebuildSnapshotsFromEventLog, registrySummary } from "./lib/registry.js";
+import { addRepo, getRecentActivity, initializeRegistry, listAttentionItems, listRepos, rebuildSnapshotsFromEventLog, registrySummary } from "./lib/registry.js";
 
 function formatPaths(cwd: string): string {
   const paths = getSuitePaths(cwd);
@@ -21,6 +24,22 @@ function formatPaths(cwd: string): string {
     `- logs: ${paths.logsDir}`,
     `- event log: ${paths.eventLogPath}`,
   ].join("\n");
+}
+
+function resolveRepoRoot(cwd: string): string {
+  const result = spawnSync("jj", ["root"], { cwd, encoding: "utf8", stdio: "pipe" });
+  if (result.status === 0 && result.stdout.trim()) return result.stdout.trim();
+  return cwd;
+}
+
+async function buildRepoInput(cwd: string, providedName?: string) {
+  const rootPath = resolveRepoRoot(cwd);
+  const canonicalPath = await fs.realpath(rootPath).catch(() => rootPath);
+  return {
+    name: providedName?.trim() || path.basename(rootPath),
+    rootPath,
+    canonicalPath,
+  };
 }
 
 function renderDoctorPreview(details: DoctorReport | undefined, theme: any): string {
@@ -147,6 +166,30 @@ export default function jjSharedExtension(pi: ExtensionAPI) {
       if (ctx.isIdle()) pi.sendUserMessage(prompt);
       else pi.sendUserMessage(prompt, { deliverAs: "followUp" });
       ctx.ui.notify("Queued jj suite summary", "info");
+    },
+  });
+
+  pi.registerCommand("jj-suite-repo-add", {
+    description: "Register the current jj repo in the shared registry",
+    handler: async (args, ctx) => {
+      const input = await buildRepoInput(ctx.cwd, args.trim() || undefined);
+      const repo = await addRepo(ctx.cwd, input, { source: "shared", processId: process.pid });
+      ctx.ui.notify(`Registered repo ${repo.name}`, "success");
+      ctx.ui.setEditorText(`# registered repo\n\n- name: ${repo.name}\n- root: ${repo.rootPath}`);
+    },
+  });
+
+  pi.registerCommand("jj-suite-repos", {
+    description: "List registered repos from the shared registry",
+    handler: async (_args, ctx) => {
+      const repos = await listRepos(ctx.cwd, true);
+      const text = [
+        "# jj suite repos",
+        "",
+        ...(repos.length > 0 ? repos.map((repo) => `- ${repo.name}${repo.archived ? " [archived]" : ""} — ${repo.rootPath}`) : ["- None"]),
+      ].join("\n");
+      ctx.ui.setEditorText(text);
+      ctx.ui.notify(`Listed ${repos.length} repos`, "info");
     },
   });
 
