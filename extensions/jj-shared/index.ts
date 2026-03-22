@@ -4,6 +4,7 @@ import { Type } from "@sinclair/typebox";
 import { loadSuiteConfig } from "./lib/config.js";
 import { buildDoctorReport, renderDoctorReport, type DoctorReport } from "./lib/doctor.js";
 import { ensureSuiteDirs, getSuitePaths } from "./lib/paths.js";
+import { getRecentActivity, initializeRegistry, listAttentionItems, rebuildSnapshotsFromEventLog, registrySummary } from "./lib/registry.js";
 
 function formatPaths(cwd: string): string {
   const paths = getSuitePaths(cwd);
@@ -13,14 +14,16 @@ function formatPaths(cwd: string): string {
     `- root: ${paths.root}`,
     `- config: ${paths.configPath}`,
     `- project config: ${paths.projectConfigPath ?? "(none)"}`,
+    `- metadata: ${paths.metadataPath}`,
     `- state: ${paths.stateDir}`,
     `- runtime: ${paths.runtimeDir}`,
+    `- locks: ${paths.locksDir}`,
     `- logs: ${paths.logsDir}`,
     `- event log: ${paths.eventLogPath}`,
   ].join("\n");
 }
 
-function renderReport(details: DoctorReport | undefined, theme: any): string {
+function renderDoctorPreview(details: DoctorReport | undefined, theme: any): string {
   if (!details) return theme.fg("muted", "No doctor report");
 
   const lines: string[] = [];
@@ -40,17 +43,18 @@ export default function jjSharedExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "jj_suite_doctor",
     label: "JJ Suite Doctor",
-    description: "Inspect shared jj suite storage, config, and local command availability.",
-    promptSnippet: "Inspect jj suite shared paths and doctor checks.",
+    description: "Inspect shared jj suite storage, metadata, config, and local command availability.",
+    promptSnippet: "Inspect jj suite shared paths, metadata, and doctor checks.",
     parameters: Type.Object({
       cwd: Type.Optional(Type.String({ description: "Directory to inspect. Defaults to current cwd." })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const cwd = params.cwd ?? ctx.cwd;
       const paths = getSuitePaths(cwd);
-      ensureSuiteDirs(paths);
-      const config = loadSuiteConfig(cwd);
-      const report = buildDoctorReport(cwd, paths, config);
+      await ensureSuiteDirs(paths);
+      await initializeRegistry(cwd);
+      const config = await loadSuiteConfig(cwd);
+      const report = await buildDoctorReport(cwd, paths, config);
 
       return {
         content: [{ type: "text", text: renderDoctorReport(report) }],
@@ -70,7 +74,51 @@ export default function jjSharedExtension(pi: ExtensionAPI) {
         const text = result.content.find((item) => item.type === "text");
         return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
       }
-      return new Text(renderReport(details, theme), 0, 0);
+      return new Text(renderDoctorPreview(details, theme), 0, 0);
+    },
+  });
+
+  pi.registerTool({
+    name: "jj_suite_registry_summary",
+    label: "JJ Suite Registry Summary",
+    description: "Summarize the shared jj-suite registry, attention items, and recent activity.",
+    promptSnippet: "Inspect jj suite registry counts, attention items, and recent activity.",
+    parameters: Type.Object({
+      cwd: Type.Optional(Type.String({ description: "Directory to inspect. Defaults to current cwd." })),
+      activityLimit: Type.Optional(Type.Number({ description: "Recent activity rows to include", default: 8 })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const cwd = params.cwd ?? ctx.cwd;
+      await initializeRegistry(cwd);
+      const [summary, attention, activity] = await Promise.all([
+        registrySummary(cwd),
+        listAttentionItems(cwd),
+        getRecentActivity(cwd, params.activityLimit ?? 8),
+      ]);
+
+      const lines = [
+        "# jj suite registry summary",
+        "",
+        `- repos: ${summary.repos}`,
+        `- workspaces: ${summary.workspaces}`,
+        `- work items: ${summary.workItems}`,
+        `- active runs: ${summary.activeRuns}`,
+        `- review links: ${summary.reviewLinks}`,
+        `- last seq: ${summary.lastSeq}`,
+        "",
+        "## Attention",
+        ...(attention.length > 0
+          ? attention.slice(0, 10).map((item) => `- [${item.attention}] ${item.workItem.title}`)
+          : ["- None"]),
+        "",
+        "## Recent activity",
+        ...(activity.length > 0 ? activity.map((item) => `- ${item.message}`) : ["- None"]),
+      ];
+
+      return {
+        content: [{ type: "text", text: lines.join("\n") }],
+        details: { summary, attentionCount: attention.length, activityCount: activity.length },
+      };
     },
   });
 
@@ -86,17 +134,37 @@ export default function jjSharedExtension(pi: ExtensionAPI) {
     description: "Run doctor checks for the shared jj suite layer",
     handler: async (_args, ctx) => {
       const prompt = "Use the jj_suite_doctor tool and summarize any missing prerequisites or setup issues.";
-      if (ctx.isIdle()) {
-        pi.sendUserMessage(prompt);
-      } else {
-        pi.sendUserMessage(prompt, { deliverAs: "followUp" });
-      }
+      if (ctx.isIdle()) pi.sendUserMessage(prompt);
+      else pi.sendUserMessage(prompt, { deliverAs: "followUp" });
       ctx.ui.notify("Queued jj suite doctor", "info");
     },
   });
 
+  pi.registerCommand("jj-suite-summary", {
+    description: "Summarize shared jj suite registry state",
+    handler: async (_args, ctx) => {
+      const prompt = "Use the jj_suite_registry_summary tool and summarize the current suite state and anything that needs attention.";
+      if (ctx.isIdle()) pi.sendUserMessage(prompt);
+      else pi.sendUserMessage(prompt, { deliverAs: "followUp" });
+      ctx.ui.notify("Queued jj suite summary", "info");
+    },
+  });
+
+  pi.registerCommand("jj-suite-rebuild", {
+    description: "Rebuild jj suite snapshots from the event log",
+    handler: async (_args, ctx) => {
+      const result = await rebuildSnapshotsFromEventLog(ctx.cwd);
+      ctx.ui.notify(`Rebuilt ${result.eventCount} events`, "success");
+      ctx.ui.setEditorText(`# jj suite rebuild\n\n- events: ${result.eventCount}\n- last seq: ${result.lastSeq}`);
+    },
+  });
+
   pi.on("session_start", async (_event, ctx) => {
-    ensureSuiteDirs(getSuitePaths(ctx.cwd));
-    ctx.ui.setStatus("jj-suite", ctx.ui.theme.fg("accent", "jj-suite:shared"));
+    await initializeRegistry(ctx.cwd);
+    const summary = await registrySummary(ctx.cwd);
+    ctx.ui.setStatus(
+      "jj-suite",
+      ctx.ui.theme.fg("accent", `suite:r${summary.repos}/w${summary.workspaces}/t${summary.workItems}`),
+    );
   });
 }
