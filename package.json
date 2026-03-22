@@ -17,7 +17,8 @@
     "node": ">=20"
   },
   "exports": {
-    ".": "./extensions/jj-shared/lib/index.ts"
+    ".": "./extensions/jj-shared/lib/index.ts",
+    "./extension": "./extensions/jj-shared/index.ts"
   },
   "files": [
     "extensions",
